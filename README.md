@@ -3,7 +3,7 @@
 A modern, lightweight, and versatile browser extension that allows you to easily save any image from the web in multiple popular and advanced formats directly from the right-click context menu—including **PNG**, **JPG**, **WebP**, **PDF**, **Original file**, **BMP**, **TIFF**, **ICO**, **GIF**, **TGA**, **QOI**, and **PPM**.
 
 <div align="center">
-  <img src="Chromium/Icons/icon128.png" width="128" alt="Image Saver Logo"/>
+<img width="2752" height="1536" alt="image-saver" src="https://github.com/user-attachments/assets/34124321-9eee-4d19-a215-729d9a5bf93b" />
 </div>
 
 Compatible with all major browsers: **Chrome, Brave, Edge, Opera (Chromium-based)** and **Mozilla Firefox**.
@@ -123,29 +123,6 @@ Firefox/
 
 > [!WARNING]
 > There is always a possibility of error with heavily obfuscated or canvas-rendered elements, so we assume no responsibility for any inaccuracies.
-
-</p>
-<h3 align="center">Version 1.0.0</h3>
-<p align="center">
-</p>
-
-> Changes — October 24, 2026
-
-- Initial project release and core architecture setup for Image Saver
-- Context menu integration with categorized common and advanced formats
-- Direct format conversion support for PNG, JPG, WebP, PDF, and Original file
-- High-performance pure JavaScript encoders for BMP, TIFF, ICO, GIF, TGA, QOI, and PPM
-- Multi-size Windows ICO generation supporting 16, 32, 48, 64, 128, and 256 px
-- Embedded full-resolution JPEG-to-PDF export
-- In-page script fallback mechanism for protected images and blob/data URLs
-- Dedicated `Icons/` organization folder for both Chromium and Firefox builds
-- Full cross-browser Manifest V3 compatibility for Chromium browsers and Mozilla Firefox
-
-> Build Status
-
-```bash
-BUILD SUCCESSFUL
-```
 
 
 ### <a name="Copyright©2026"></a> Copyright © 2026
