@@ -1,0 +1,23 @@
+{
+  "manifest_version": 3,
+  "name": "Image Saver",
+  "version": "1.0.0",
+  "description": "Right-click any image and save it as PNG, JPG, WebP, PDF, the original file, or advanced formats like BMP, TIFF, ICO, GIF, TGA, QOI and PPM.",
+  "permissions": [
+    "contextMenus",
+    "downloads",
+    "activeTab",
+    "scripting"
+  ],
+  "host_permissions": [
+    "<all_urls>"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "icons": {
+    "16": "Icons/icon16.png",
+    "48": "Icons/icon48.png",
+    "128": "Icons/icon128.png"
+  }
+}
