@@ -7,7 +7,8 @@ const COMMON_FORMATS = [
   { id: "jpg",  title: "Save as JPG (max quality)" },
   { id: "webp", title: "Save as WebP (max quality)" },
   { id: "pdf",  title: "Save as PDF" },
-  { id: "orig", title: "Save original file" }
+  { id: "orig", title: "Save original file" },
+  { id: "copy", title: "Copy image" }
 ];
 const ADVANCED_FORMATS = [
   { id: "bmp",  title: "BMP (Bitmap, with transparency)" },
@@ -24,16 +25,18 @@ const MIME = {
   tga: "image/x-tga", qoi: "image/qoi", ppm: "image/x-portable-pixmap"
 };
 
+const MENU_CONTEXTS = ["image", "page", "link"];
+
 chrome.runtime.onInstalled.addListener(() => {
   chrome.contextMenus.removeAll(() => {
-    chrome.contextMenus.create({ id: PARENT_ID, title: "Image Saver", contexts: ["image"] });
+    chrome.contextMenus.create({ id: PARENT_ID, title: "Image Saver", contexts: MENU_CONTEXTS });
     for (const f of COMMON_FORMATS) {
-      chrome.contextMenus.create({ id: "is-" + f.id, parentId: PARENT_ID, title: f.title, contexts: ["image"] });
+      chrome.contextMenus.create({ id: "is-" + f.id, parentId: PARENT_ID, title: f.title, contexts: MENU_CONTEXTS });
     }
-    chrome.contextMenus.create({ id: "is-sep", parentId: PARENT_ID, type: "separator", contexts: ["image"] });
-    chrome.contextMenus.create({ id: "is-advanced", parentId: PARENT_ID, title: "Advanced", contexts: ["image"] });
+    chrome.contextMenus.create({ id: "is-sep", parentId: PARENT_ID, type: "separator", contexts: MENU_CONTEXTS });
+    chrome.contextMenus.create({ id: "is-advanced", parentId: PARENT_ID, title: "Advanced", contexts: MENU_CONTEXTS });
     for (const f of ADVANCED_FORMATS) {
-      chrome.contextMenus.create({ id: "is-" + f.id, parentId: "is-advanced", title: f.title, contexts: ["image"] });
+      chrome.contextMenus.create({ id: "is-" + f.id, parentId: "is-advanced", title: f.title, contexts: MENU_CONTEXTS });
     }
   });
 });
@@ -43,28 +46,71 @@ chrome.contextMenus.onClicked.addListener(async (info, tab) => {
   if (!id.startsWith("is-") || ["is-parent", "is-sep", "is-advanced"].includes(id)) return;
   const format = id.slice(3);
   try {
-    await handleSave(info.srcUrl, format, tab);
+    await handleSave(info.srcUrl, format, tab, info.frameId);
   } catch (err) {
     console.error("Image Saver:", err);
-    // Last resort: let the browser download the original file
-    chrome.downloads.download({ url: info.srcUrl, saveAs: false });
+    if (info.srcUrl && format !== "copy") {
+      // Last resort: let the browser download the original file
+      chrome.downloads.download({ url: info.srcUrl, saveAs: false }).catch(() => {});
+    }
   }
 });
 
-async function handleSave(srcUrl, format, tab) {
-  const baseName = getBaseName(srcUrl);
+async function saveOriginalUrl(url, baseName, tab, frameId) {
+  if (url.startsWith("blob:") || url.startsWith("data:")) {
+    const blob = await fetchImageBlob(url, tab, frameId);
+    const ext = mimeToExt(blob.type);
+    await downloadBlob(blob, baseName + (ext ? "." + ext : ""));
+  } else {
+    await chrome.downloads.download({ url, saveAs: false });
+  }
+}
 
-  if (format === "orig") {
-    await chrome.downloads.download({ url: srcUrl, saveAs: false });
+async function handleSave(srcUrl, format, tab, frameId) {
+  let effectiveUrl = srcUrl;
+  let blob;
+
+  if (effectiveUrl) {
+    if (format === "orig") {
+      await saveOriginalUrl(effectiveUrl, getBaseName(effectiveUrl), tab, frameId);
+      return;
+    }
+    blob = await fetchImageBlob(effectiveUrl, tab, frameId);
+  } else {
+    const extracted = await extractPageImage(tab, frameId);
+    if (!extracted) return;
+    if (extracted.kind === "svg") {
+      blob = new Blob([extracted.text], { type: "image/svg+xml" });
+      if (format === "orig") {
+        await downloadBlob(blob, "image.svg");
+        return;
+      }
+      effectiveUrl = "image.svg";
+    } else {
+      effectiveUrl = extracted.url;
+      if (format === "orig") {
+        await saveOriginalUrl(effectiveUrl, getBaseName(effectiveUrl), tab, frameId);
+        return;
+      }
+      blob = await fetchImageBlob(effectiveUrl, tab, frameId);
+    }
+  }
+
+  const baseName = getBaseName(effectiveUrl);
+
+  if (format === "copy") {
+    await copyImageToClipboard(blob, effectiveUrl, tab, frameId);
     return;
   }
 
-  const blob = await fetchImageBlob(srcUrl, tab);
-
-  // SVG can't be rasterized inside a background script, so keep it as-is
-  if (blob.type.includes("svg")) {
-    await downloadBlob(blob, baseName + ".svg");
-    return;
+  if (blob.type.includes("svg") || /\.svg(?:$|\?)/i.test(effectiveUrl)) {
+    try {
+      blob = await rasterizeSvgBlob(blob, tab, frameId);
+    } catch (e) {
+      // Fallback if SVG cannot be rasterized (e.g. restricted tab or strict CSP)
+      await downloadBlob(blob, baseName + ".svg");
+      return;
+    }
   }
 
   const bitmap = await createImageBitmap(blob);
@@ -135,7 +181,7 @@ async function buildIco(source) {
 
 // ---------- Fetching ----------
 
-async function fetchImageBlob(url, tab) {
+async function fetchImageBlob(url, tab, frameId) {
   try {
     const res = await fetch(url, { credentials: "include" });
     if (!res.ok) throw new Error("HTTP " + res.status);
@@ -143,11 +189,13 @@ async function fetchImageBlob(url, tab) {
   } catch (e) {
     // Fallback (e.g. blob: URLs or hotlink protection): fetch from inside the page
     if (!tab || !tab.id) throw e;
+    const target = frameId != null ? { tabId: tab.id, frameIds: [frameId] } : { tabId: tab.id };
     const [result] = await chrome.scripting.executeScript({
-      target: { tabId: tab.id },
+      target,
       args: [url],
       func: async (u) => {
         const r = await fetch(u);
+        if (!r.ok) throw new Error("HTTP " + r.status);
         const b = await r.blob();
         return await new Promise((resolve, reject) => {
           const fr = new FileReader();
@@ -157,12 +205,177 @@ async function fetchImageBlob(url, tab) {
         });
       }
     });
+    if (!result || !result.result) throw e;
     const r = await fetch(result.result);
     return await r.blob();
   }
 }
 
+async function extractPageImage(tab, frameId) {
+  if (!tab || !tab.id) return null;
+  const target = frameId != null ? { tabId: tab.id, frameIds: [frameId] } : { tabId: tab.id };
+  const [result] = await chrome.scripting.executeScript({
+    target,
+    func: () => {
+      const el = globalThis.__imageSaverTarget;
+      if (!el || el.nodeType !== 1) return null;
+
+      const svg = el.closest && el.closest("svg");
+      if (svg) {
+        const clone = svg.cloneNode(true);
+        if (!clone.getAttribute("xmlns")) clone.setAttribute("xmlns", "http://www.w3.org/2000/svg");
+        const style = getComputedStyle(svg);
+        clone.style.color = style.color;
+        const rect = svg.getBoundingClientRect();
+        if (rect.width > 0 && rect.height > 0) {
+          if (!clone.getAttribute("width")) clone.setAttribute("width", String(rect.width));
+          if (!clone.getAttribute("height")) clone.setAttribute("height", String(rect.height));
+        }
+        return { kind: "svg", text: new XMLSerializer().serializeToString(clone) };
+      }
+
+      let cur = el;
+      for (let i = 0; i < 10 && cur && cur.nodeType === 1; i++) {
+        if (cur.tagName === "IMG" && (cur.currentSrc || cur.src)) {
+          return { kind: "url", url: cur.currentSrc || cur.src };
+        }
+        const bg = getComputedStyle(cur).backgroundImage;
+        if (bg && bg !== "none") {
+          const m = bg.match(/url\(\s*(['"]?)(.*?)\1\s*\)/i);
+          if (m && m[2]) return { kind: "url", url: m[2] };
+        }
+        cur = cur.parentElement;
+      }
+      return null;
+    }
+  });
+  return result ? result.result : null;
+}
+
+async function rasterizeSvgBlob(svgBlob, tab, frameId) {
+  if (!tab || !tab.id) throw new Error("No tab for SVG rasterization");
+  const svgText = await svgBlob.text();
+  const target = frameId != null ? { tabId: tab.id, frameIds: [frameId] } : { tabId: tab.id };
+  const [result] = await chrome.scripting.executeScript({
+    target,
+    args: [svgText],
+    func: async (text) => {
+      const doc = new DOMParser().parseFromString(text, "image/svg+xml");
+      const svg = doc.documentElement;
+      if (!svg || svg.nodeName.toLowerCase() !== "svg") throw new Error("Invalid SVG");
+
+      const parseLen = (val) => {
+        if (!val || /%/.test(val)) return 0;
+        const n = parseFloat(val);
+        return Number.isFinite(n) && n > 0 ? n : 0;
+      };
+      let w = parseLen(svg.getAttribute("width"));
+      let h = parseLen(svg.getAttribute("height"));
+      if (w > 0 && h > 0 && !svg.hasAttribute("viewBox")) {
+        svg.setAttribute("viewBox", `0 0 ${w} ${h}`);
+      }
+      if (!w || !h) {
+        const vb = (svg.getAttribute("viewBox") || "").trim().split(/[\s,]+/).map(Number);
+        if (vb.length === 4 && vb[2] > 0 && vb[3] > 0) {
+          if (!w && !h) { w = vb[2]; h = vb[3]; }
+          else if (!w) { w = h * (vb[2] / vb[3]); }
+          else { h = w * (vb[3] / vb[2]); }
+        }
+      }
+      const MIN_SVG_DIM = 512;
+      if (w > 0 && h > 0) {
+        const maxDim = Math.max(w, h);
+        if (maxDim < MIN_SVG_DIM) {
+          const scale = MIN_SVG_DIM / maxDim;
+          w *= scale;
+          h *= scale;
+        }
+      }
+      w = Math.max(1, Math.round(w || MIN_SVG_DIM));
+      h = Math.max(1, Math.round(h || MIN_SVG_DIM));
+      svg.setAttribute("width", String(w));
+      svg.setAttribute("height", String(h));
+
+      const serialized = new XMLSerializer().serializeToString(svg);
+      const url = URL.createObjectURL(new Blob([serialized], { type: "image/svg+xml;charset=utf-8" }));
+      try {
+        const img = new Image();
+        await new Promise((resolve, reject) => {
+          img.onload = resolve;
+          img.onerror = () => reject(new Error("SVG image load failed"));
+          img.src = url;
+        });
+        const canvas = document.createElement("canvas");
+        canvas.width = w;
+        canvas.height = h;
+        canvas.getContext("2d").drawImage(img, 0, 0, w, h);
+        return canvas.toDataURL("image/png");
+      } finally {
+        URL.revokeObjectURL(url);
+      }
+    }
+  });
+  if (!result || !result.result) throw new Error("SVG rasterization failed");
+  const r = await fetch(result.result);
+  return await r.blob();
+}
+
+// ---------- Clipboard ----------
+
+async function copyImageToClipboard(blob, effectiveUrl, tab, frameId) {
+  if (!tab || !tab.id) throw new Error("No tab for clipboard write");
+  const isSvg = blob.type.includes("svg") || /\.svg(?:$|\?)/i.test(effectiveUrl);
+  const origType = isSvg ? "image/svg+xml" : (blob.type || "image/png");
+  const origDataUrl = await blobToDataUrl(blob);
+
+  let pngDataUrl = origType === "image/png" ? origDataUrl : null;
+  if (!pngDataUrl) {
+    const rasterBlob = isSvg ? await rasterizeSvgBlob(blob, tab, frameId) : blob;
+    if (rasterBlob.type === "image/png") {
+      pngDataUrl = await blobToDataUrl(rasterBlob);
+    } else {
+      const bitmap = await createImageBitmap(rasterBlob);
+      const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
+      canvas.getContext("2d").drawImage(bitmap, 0, 0);
+      bitmap.close();
+      pngDataUrl = await blobToDataUrl(await canvas.convertToBlob({ type: "image/png" }));
+    }
+  }
+
+  const target = frameId != null ? { tabId: tab.id, frameIds: [frameId] } : { tabId: tab.id };
+  await chrome.scripting.executeScript({
+    target,
+    args: [origDataUrl, origType, pngDataUrl],
+    func: async (origUrl, mime, pngUrl) => {
+      const toBlob = async (u) => await (await fetch(u)).blob();
+      const canNative = typeof ClipboardItem.supports === "function"
+        ? ClipboardItem.supports(mime)
+        : mime === "image/png";
+      if (canNative) {
+        try {
+          const b = await toBlob(origUrl);
+          await navigator.clipboard.write([new ClipboardItem({ [mime]: b })]);
+          return;
+        } catch {
+          // Fall back to PNG if the browser rejects the original MIME type
+        }
+      }
+      const pngBlob = await toBlob(pngUrl);
+      await navigator.clipboard.write([new ClipboardItem({ "image/png": pngBlob })]);
+    }
+  });
+}
+
 // ---------- Downloading ----------
+
+function blobToDataUrl(blob) {
+  return new Promise((resolve, reject) => {
+    const fr = new FileReader();
+    fr.onload = () => resolve(fr.result);
+    fr.onerror = () => reject(fr.error || new Error("Failed to read blob"));
+    fr.readAsDataURL(blob);
+  });
+}
 
 async function downloadBlob(blob, filename) {
   // Firefox event pages can use blob URLs directly
@@ -174,13 +387,21 @@ async function downloadBlob(blob, filename) {
   }
 }
 
+function mimeToExt(mime) {
+  const sub = (mime || "").split(";")[0].split("/")[1] || "";
+  if (sub === "jpeg") return "jpg";
+  if (sub === "svg+xml") return "svg";
+  if (sub === "x-icon" || sub === "vnd.microsoft.icon") return "ico";
+  return sub.replace(/[^a-z0-9]/gi, "").slice(0, 8);
+}
+
 function getBaseName(url) {
   try {
     if (url.startsWith("data:") || url.startsWith("blob:")) return "image";
     const path = new URL(url).pathname;
     let name = decodeURIComponent(path.split("/").pop() || "image");
     name = name.replace(/\.[a-z0-9]{2,5}$/i, "");
-    name = name.replace(/[^\w\u0600-\u06FF\- ]+/g, "_").slice(0, 80);
+    name = name.replace(/[^\w\u0600-\u06FF\- ]+/g, "_").slice(0, 80).trim();
     return name || "image";
   } catch {
     return "image";
