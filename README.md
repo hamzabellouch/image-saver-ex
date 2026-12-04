@@ -38,13 +38,13 @@ Compatible with all major browsers: **Chrome, Brave, Edge, Opera (Chromium-based
 
 ```text
 
-├── Chromium/          # Extension build directory for Chrome, Brave, Edge, Opera, etc.
+├── chromium/          # Extension build directory for Chrome, Brave, Edge, Opera, etc.
 │   ├── Icons/         # Extension icon assets (16px, 48px, 128px)
 │   ├── background.js  # Service worker handling context menus, conversion, and downloads
 │   ├── encoders.js    # Pure JavaScript encoders (BMP, TIFF, ICO, GIF, TGA, QOI, PPM)
 │   └── manifest.json  # Chromium Manifest V3 configuration
 │
-├── Firefox/           # Extension build directory for Mozilla Firefox
+├── firefox/           # Extension build directory for Mozilla Firefox
 │   ├── Icons/         # Extension icon assets (16px, 48px, 128px)
 │   ├── background.js  # Background script handling context menus, conversion, and downloads
 │   ├── encoders.js    # Pure JavaScript encoders (BMP, TIFF, ICO, GIF, TGA, QOI, PPM)
@@ -72,10 +72,10 @@ Compatible with all major browsers: **Chrome, Brave, Edge, Opera (Chromium-based
 
 3. Click **Load unpacked**.
 
-4. Select the `Chromium` directory:
+4. Select the `chromium` directory:
 
 ```text
-Chromium/
+chromium/
 ├── Icons/
 │   ├── icon16.png
 │   ├── icon48.png
@@ -91,10 +91,10 @@ Chromium/
 
 1. Open **Mozilla Firefox** and navigate to `about:debugging#/runtime/this-firefox`.
 2. Click **Load Temporary Add-on...**.
-3. Select the `manifest.json` file inside the `Firefox` folder:
+3. Select the `manifest.json` file inside the `firefox` folder:
 
 ```text
-Firefox/
+firefox/
 └── manifest.json
 ```
 
