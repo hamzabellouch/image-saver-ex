@@ -2,9 +2,7 @@
 
 A modern, lightweight, and versatile browser extension that allows you to easily save any image from the web in multiple popular and advanced formats directly from the right-click context menu—including **PNG**, **JPG**, **WebP**, **PDF**, **Original file**, **BMP**, **TIFF**, **ICO**, **GIF**, **TGA**, **QOI**, and **PPM**.
 
-<div align="center">
-<img width="2752" height="1536" alt="image-saver" src="https://github.com/user-attachments/assets/34124321-9eee-4d19-a215-729d9a5bf93b" />
-</div>
+<img width="6000" height="3375" alt="image-saver" src="https://github.com/user-attachments/assets/73f6faca-799d-4223-85d4-d2084774358e" />
 
 Compatible with all major browsers: **Chrome, Brave, Edge, Opera (Chromium-based)** and **Mozilla Firefox**.
 
